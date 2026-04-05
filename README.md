@@ -1,55 +1,84 @@
+# Healthcare Interoperability ETL Pipeline
+### FHIR R4 · SNOMED CT · OpenEMR → Primary Care EHR Migration
 
-# ETL Pipeline Documentation
-### Project Description
-We developed an ETL pipeline integrating with FHIR APIs to streamline healthcare data management. The pipeline extracts, transforms, and loads patient data into target systems, ensuring interoperability and consistency. This project shows how effective data integration using technology can improve patient care and healthcare workflows.
-
-
-## Healthcare Data Migration - OpenEMR to Primary Care EHR
-
-This documentation outlines the ETL (Extract, Transform, Load) process used to transfer patient condition data from OpenEMR to a Primary Care EHR system using FHIR standards. The pipeline ensures seamless data migration while maintaining clinical accuracy and data integrity.
-
----
-
-## Project Overview
-
-**Objective**: Migrate patient condition data from OpenEMR FHIR API to Primary Care EHR API while enriching data with SNOMED CT terminology and maintaining clinical workflow continuity.
-
-**Technology Stack**: Python, FHIR APIs, SNOMED CT Hermes API, JSON data processing
-
-**Data Standards**: FHIR R4, SNOMED CT, Healthcare interoperability standards
+> **Course:** Health Informatics — Systems Interoperability  
+> **Team:** Group 8 | Indiana University Indianapolis  
+> **Role (Sri Ramya Panja):** API Integration & Data Transformation Lead  
+> **Live Project Site:** [sriramyapanja.github.io/FHIR_ETL_Pipeline_Project](https://sriramyapanja.github.io/FHIR_ETL_Pipeline_Project/etl_pipeline.md)  
+> **Status:** Completed ✓
 
 ---
 
-##  Architecture Overview
+## What This Project Does
 
+This project implements a **production-style healthcare data migration pipeline** that moves patient clinical data from one EHR system to another — the same class of problem health systems face during mergers, care transitions, and system upgrades.
 
-### Data Flow
-1. **Extract**: Retrieve patient and condition data from OpenEMR
-2. **Transform**: Clean, validate, and enrich data with SNOMED CT terminology
-3. **Load**: Post standardized data to Primary Care EHR system
+The pipeline migrates **patient demographics, clinical conditions, observations, and procedures** from an **OpenEMR FHIR server** to a **Primary Care EHR system**, enriching every record with standardized **SNOMED CT terminology** along the way. All data exchange follows the **HL7 FHIR R4 standard** — the current industry standard for healthcare interoperability mandated by CMS and ONC regulations in the United States.
 
----
-
-##  API Endpoints
-
-### Source System (OpenEMR)
-- **Base URL**: `https://in-info-web20.luddy.indianapolis.iu.edu/apis/default/fhir`
-- **Patient Endpoint**: `Patient/{patient_resource_id}`
-- **Condition Endpoint**: `Condition?patient={patient_resource_id}`
-
-### Target System (Primary Care EHR)
-- **Base URL**: `http://137.184.71.65:8080/fhir`
-- **Patient Endpoint**: `Patient`
-- **Condition Endpoint**: `Condition`
-- **Observation Endpoint**: `Observation`
-- **Procedure Endpoint**: `Procedure`
-
-### External Services
-- **SNOMED CT Hermes**: For terminology lookup and data enrichment
+**The real-world clinical problem this solves:** When patients transfer between care settings, their condition history is often lost, duplicated, or mistranslated between coding systems. This pipeline demonstrates a standards-based approach to that problem — extracting structured data, resolving terminology to a shared ontology (SNOMED CT), and loading it into a receiving system in a format clinicians can use immediately.
 
 ---
 
-## Authentication
+## Architecture
+
+```
+┌─────────────────────┐     FHIR R4 API      ┌──────────────────────┐
+│   OpenEMR FHIR      │ ──── GET requests ──▶ │   ETL Pipeline       │
+│   Source System     │                        │   (Python)           │
+│                     │                        │                      │
+│ · Patient resources │                        │ · Extract            │
+│ · Condition records │                        │ · Transform          │
+│ · SNOMED CT codes   │                        │ · SNOMED enrichment  │
+└─────────────────────┘                        │ · Load               │
+                                               └──────────┬───────────┘
+┌─────────────────────┐                                   │
+│   Hermes Terminology│ ◀──── concept lookups ────────────┤
+│   Server (SNOMED)   │                                   │
+│                     │                                   ▼
+│ · Parent terms      │                        ┌──────────────────────┐
+│ · Child terms       │                        │  Primary Care EHR    │
+│ · Body site codes   │                        │  Target System       │
+└─────────────────────┘                        │                      │
+                                               │ · Patient resources  │
+                                               │ · Enriched conditions│
+                                               │ · Observations (BP)  │
+                                               │ · Procedures         │
+                                               └──────────────────────┘
+```
+
+---
+
+## Pipeline Tasks
+
+### Task 1 — Parent SNOMED Term Migration
+Extract a patient's condition from OpenEMR. Retrieve its **parent SNOMED CT concept** via the Hermes Terminology API. Create a new Patient resource and post a standardized Condition record (with parent terminology) to the target EHR.
+
+**Clinical significance:** Parent terms provide higher-level clinical grouping — essential for population health analytics and cross-system reporting.
+
+### Task 2 — Child SNOMED Term Migration
+Reuse the patient from Task 1. Query the SNOMED CT **child concept hierarchy** for greater specificity. Transform and post an enriched condition record using the child term.
+
+**Clinical significance:** Child terms capture precise diagnoses — the level of specificity required for billing (ICD-10 crosswalks), clinical decision support, and quality measure reporting.
+
+### Task 3 — Observation Resource Creation
+Manually construct and post a **Blood Pressure Panel Observation** resource (LOINC code `85354-9`) with structured systolic/diastolic values, patient reference, and timestamp.
+
+```json
+{
+  "resourceType": "Observation",
+  "code": { "coding": [{ "code": "85354-9", "display": "Blood pressure panel" }] },
+  "valueQuantity": { "systolic": 120, "diastolic": 80 },
+  "subject": { "reference": "Patient/{id}" },
+  "effectiveDateTime": "2024-12-10"
+}
+```
+
+### Task 4 — Procedure Resource Creation
+Construct and post a **Procedure resource** (SNOMED code `428191000124101` — Blood test procedure), linking it to the patient with a performed date.
+
+---
+
+## Key Technical Implementation
 
 ### Bearer Token Authentication
 ```python
@@ -61,253 +90,145 @@ def get_access_token_from_file():
     try:
         with open(file_path, 'r') as json_file:
             json_data = json.load(json_file)
-            access_token = json_data.get("access_token")
-        return access_token
+            return json_data.get("access_token")
     except (json.JSONDecodeError, KeyError) as e:
-        print(f"Error reading access token from file: {e}")
+        print(f"Error reading access token: {e}")
         return None
 ```
 
-**Security Features**:
-- Token-based authentication for secure API access
-- Error handling for missing or invalid tokens
-- Local token storage with validation
-
----
-
-##  ETL Process Details
-
-### 1. Extraction Phase
-
-**Patient Data Retrieval**:
-```python
-def get_fhir_patient(patient_resource_id):
-    url = f'{BASE_URL}/Patient/{patient_resource_id}'
-    response = requests.get(url=url, headers=get_headers())
-    data = response.json()
-    # Process patient demographics, addresses, identifiers
-```
-
-**Condition Data Retrieval**:
-```python
-def search_condition(patient_resource_id):
-    url = f'{BASE_URL}/Condition?patient={patient_resource_id}'
-    response = requests.get(url=url, headers=get_headers())
-    data = response.json()
-    # Extract SNOMED CT codes and clinical data
-```
-
-### 2. Transformation Phase
-
-**Data Cleaning and Validation**:
-- Handle missing fields with appropriate placeholders
-- Validate SNOMED CT codes against terminology services
-- Map source data to target API format requirements
-- Enrich data with additional clinical terminology
-
-**SNOMED CT Enrichment**:
+### SNOMED CT Hierarchy Traversal
 ```python
 def expression_constraint(concept_id):
+    # ECL query: get all direct children of concept
     search_string = f"<! {concept_id}"
     response = requests.get(f'{BASE_HERMES_URL}/search?constraint={search_string}')
     data = response.json()
     if len(data):
-        first_item_from_results = data[0]
-        return first_item_from_results['conceptId'], first_item_from_results['preferredTerm']
+        return data[0]['conceptId'], data[0]['preferredTerm']
 ```
 
-**Data Mapping**:
+### FHIR Resource Transformation
 ```python
-# Transform condition data
+# Map source data fields → FHIR-compliant target format
 new_condition_dict['code']['coding'][0]['code'] = child_code
 new_condition_dict['code']['coding'][0]['display'] = child_pref_term
 new_condition_dict['bodySite'][0]['coding'][0]['code'] = site_code
-new_condition_dict['severity']['coding'][0]['code'] = "Not available"
+new_condition_dict['bodySite'][0]['coding'][0]['display'] = bodysite_description
+new_condition_dict['subject']['reference'] = f"Patient/{patient_resource_id}"
 ```
 
-### 3. Loading Phase
-
-**Data Upload Process**:
+### Load with Error Handling
 ```python
 def post_data(file_name, resource_name):
-    url = BASE_SERVER_URL + '/' + f'{resource_name}'
+    url = BASE_SERVER_URL + '/' + resource_name
     data = read_data(name_of_the_file=file_name)
     headers = {"Content-Type": "application/json"}
     try:
         response = requests.post(url, json=data, headers=headers)
         if response.status_code in [200, 201]:
-            print(f"Data posted successfully! - {resource_name}")
+            print(f"✓ Posted successfully — {resource_name}")
         else:
-            print(f"Failed to post data - {resource_name}. Status code:", response.status_code)
+            print(f"✗ Failed — {resource_name}. Status: {response.status_code}")
     except requests.exceptions.RequestException as e:
-        print("Error during request:", e)
+        print(f"Network error: {e}")
 ```
 
 ---
 
-## Implementation Tasks
+## Technology Stack
 
-### Task 1: Parent SNOMED Term Processing
-- Extract patient conditions from OpenEMR
-- Retrieve parent SNOMED CT terms via Hermes API
-- Create new Patient and Condition resources
-- Post to Primary Care EHR system
-
-### Task 2: Child SNOMED Term Processing
-- Reuse patient data from Task 1
-- Query child terms using SNOMED CT hierarchy
-- Transform and post enriched condition data
-
-### Task 3: Observation Resource Creation
-```python
-observation_data = {
-    "resourceType": "Observation",
-    "code": {"coding": [{"code": "85354-9", "display": "Blood pressure panel"}]},
-    "valueQuantity": {"systolic": 120, "diastolic": 80},
-    "subject": {"reference": f"Patient/{patient_resource_id}"},
-    "effectiveDateTime": "2024-12-10"
-}
-```
-
-### Task 4: Procedure Resource Creation
-```python
-procedure_data = {
-    "resourceType": "Procedure",
-    "code": {"coding": [{"code": "428191000124101", "display": "Blood test procedure"}]},
-    "subject": {"reference": f"Patient/{patient_resource_id}"},
-    "performedDateTime": "2024-12-10"
-}
-```
+| Component | Technology | Purpose |
+|-----------|------------|---------|
+| Language | Python 3.7+ | Pipeline scripting |
+| Data standard | HL7 FHIR R4 | Interoperability format |
+| Terminology | SNOMED CT via Hermes API | Clinical concept standardization |
+| Source EHR | OpenEMR FHIR Server | Patient & condition data extraction |
+| Target EHR | Primary Care EHR API | Data load destination |
+| HTTP client | `requests` | REST API communication |
+| Data handling | `json`, `pathlib` | Parsing and file management |
+| Documentation | GitHub Pages | Live project site |
 
 ---
 
-## Error Handling & Data Quality
+## FHIR Resources Handled
 
-### Missing Data Management
-- **Placeholder Values**: Use "Not Available" for missing severity or other optional fields
-- **Validation Rules**: Ensure required FHIR fields are populated
-- **Data Integrity**: Maintain referential integrity between Patient and Condition resources
-
-### API Error Handling
-- **Authentication Failures**: Graceful handling of token expiration
-- **Network Issues**: Retry mechanisms and error logging
-- **Data Validation**: Response code validation (200/201 for success)
-
-### SNOMED CT Mapping Challenges
-- **Code Resolution**: Multiple lookup strategies for terminology matching
-- **Hierarchy Navigation**: Parent-child relationship traversal
-- **Body Site Mapping**: Accurate anatomical location identification
+| Resource Type | Description | FHIR Endpoint |
+|--------------|-------------|---------------|
+| `Patient` | Demographics, identifiers | `POST /Patient` |
+| `Condition` | Diagnoses with SNOMED codes | `POST /Condition` |
+| `Observation` | Blood pressure (LOINC 85354-9) | `POST /Observation` |
+| `Procedure` | Clinical procedure records | `POST /Procedure` |
 
 ---
 
-## Getting Started
+## Challenges & Solutions
 
-### Prerequisites
-- Python 3.7+
-- Access to OpenEMR FHIR API
-- SNOMED CT Hermes API access
-- Primary Care EHR API credentials
+**1. SNOMED CT hierarchy navigation**
+Traversing parent-child concept relationships required ECL (Expression Constraint Language) queries — a SNOMED-specific query language. Implemented using the Hermes API's `/search?constraint=` endpoint with ECL syntax (`<!` for direct children).
 
-### Installation
+**2. Missing field handling**
+FHIR resources require specific fields that may not exist in source data (e.g., `severity`, `bodySite`). Resolved with graceful placeholder insertion (`"Not available"`) to preserve FHIR structural validity without data loss.
+
+**3. Cross-system patient identity**
+Migrating patient records between systems requires creating new resource IDs in the target system while maintaining clinical linkage. Solved by extracting source resource IDs and re-referencing them in all downstream resources.
+
+---
+
+## Project Deliverables
+
+- ✅ Fully functional 4-task ETL pipeline (Python scripts)
+- ✅ BPMN process diagrams documenting clinical workflow
+- ✅ Use case diagrams for system interaction modeling
+- ✅ Live GitHub Pages documentation site
+- ✅ Complete technical documentation with code walkthroughs
+
+---
+
+## Healthcare Informatics Competencies Demonstrated
+
+- **FHIR R4 implementation** — hands-on API integration with real FHIR servers
+- **Terminology management** — SNOMED CT hierarchy traversal and concept mapping
+- **EHR interoperability** — system-to-system data migration following ONC/CMS standards
+- **Clinical data governance** — proper handling of patient identifiers and PHI-adjacent data
+- **ETL pipeline design** — modular, documented, reproducible data engineering
+
+---
+
+## How to Run
+
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/etl-pipeline.git
-cd etl-pipeline
+git clone https://github.com/sriramyapanja/FHIR_ETL_Pipeline_Project.git
+cd FHIR_ETL_Pipeline_Project
 
 # Install dependencies
-pip install -r requirements.txt
+pip install requests pathlib
 
-# Set up authentication
-# Place your access_token.json in the data directory
+# Add your access token
+# Place access_token.json in the /data directory:
+# { "access_token": "your_bearer_token_here" }
+
+# Run the pipeline
+python main.py
 ```
 
-### Configuration
-1. **Update API endpoints** in configuration files
-2. **Add authentication tokens** to `access_token.json`
-3. **Configure data directories** for input/output files
-4. **Set up logging** for monitoring and debugging
-
-### Running the Pipeline
-```python
-# Execute main ETL process
-if __name__ == '__main__':
-    patient_resource_id = '985ac75c-54cd-47ab-afe1-93d52db5ba48'
-    get_snomed_code(patient_resource_id=patient_resource_id)
-```
+> **Note:** API endpoints point to IU Indianapolis course servers. To run against different FHIR endpoints, update `BASE_URL`, `BASE_SERVER_URL`, and `BASE_HERMES_URL` in the configuration.
 
 ---
 
-## Project Structure
-# ETL Pipeline
+## Project Site
 
-## src
-- extraction.py
-- transformation.py
-- loading.py
-- utils.py
-
-## data
-- access_token.json
-- patient_resource_id.txt
-
-## config
-- api_config.py
-
-## tests
-- test_pipeline.py
-
-## root
-- requirements.txt
-- README.md
+Full documentation including BPMN diagrams, use case models, and team reflections:  
+🔗 [sriramyapanja.github.io/FHIR_ETL_Pipeline_Project](https://sriramyapanja.github.io/FHIR_ETL_Pipeline_Project/etl_pipeline.md)
 
 ---
 
-## Key Features
+## Author
 
-### Data Enrichment
-- **SNOMED CT Integration**: Automatic terminology lookup and validation
-- **Clinical Context**: Body site and severity mapping
-- **Terminology Standards**: FHIR-compliant code systems
-
-### Interoperability
-- **FHIR Compliance**: Full R4 standard implementation
-- **Healthcare Standards**: SNOMED CT, LOINC integration
-- **API Integration**: RESTful service communication
-
-### Data Quality
-- **Validation Rules**: Clinical data validation
-- **Error Handling**: Comprehensive error management
-- **Audit Trail**: Complete data lineage tracking
+**Sri Ramya Panja** — API Integration & Data Transformation Lead  
+MS Health Informatics · Indiana University Indianapolis  
+[LinkedIn](https://www.linkedin.com/in/sriramyapanja) · [GitHub](https://github.com/sriramyapanja) · panjasriramya@gmail.com
 
 ---
 
-## Business Value
-
-### Clinical Benefits
-- **Data Continuity**: Seamless patient care transitions
-- **Terminology Standardization**: Consistent clinical coding
-- **Interoperability**: System-to-system data exchange
-
-### Technical Benefits
-- **Scalability**: Handles large patient datasets
-- **Reliability**: Robust error handling and validation
-- **Maintainability**: Modular, well-documented codebase
-
----
-
-## Contact & Support
-
-**Project Lead**: Sri Ramya Panja
-- **Email**: sriramyapanja123@gmail.com
-- **LinkedIn**: [www.linkedin.com/in/sriramyapanja](https://www.linkedin.com/in/sriramyapanja)
-
----
-
-
-*This ETL pipeline demonstrates expertise in healthcare data interoperability, FHIR standards implementation, and clinical terminology management - essential skills for healthcare informatics professionals.*
-
-
-
-Project's website can be accessed using the link below
-
-https://sriramyapanja.github.io/FHIR_ETL_Pipeline_Project/
+*This project demonstrates healthcare data interoperability skills directly applicable to EHR analyst, clinical informatics, and health IT integration roles in hospital and health system environments.*
